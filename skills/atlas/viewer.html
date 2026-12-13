@@ -565,7 +565,11 @@ function showTip(id) {
   const how = canOpen(id) ? (isOpen(id) ? "Double-click to close" : "Double-click to open") : "";
   const cg = chg?.get(id);
   const cgHTML = cg ? `<div class="m">${[...cg.files.values()].slice(0, 8).map((f) => `${f.st === "A" ? "new " : f.st === "D" ? "deleted " : ""}${esc(f.p.split("/").pop())} +${f.add} −${f.del}`).join("<br>")}${cg.files.size > 8 ? `<br>…and ${cg.files.size - 8} more` : ""}</div>` : "";
-  tip.innerHTML = cgHTML ? `<b>${esc(n.name)}</b><div class="m">+${cg.add} −${cg.del} in ${cg.files.size} file${cg.files.size === 1 ? "" : "s"}${n.kind === "file" ? " · Double-click for the diff" : ""}</div>${cgHTML}` : `<b>${esc(n.name)}</b>${n.summary ? `<p>${esc(n.summary)}</p>` : ""}${where || meta || how ? `<div class="m">${[meta, how].filter(Boolean).map(esc).join(" · ")}</div>${where}` : ""}`;
+  // From history: what this box tends to change with (coupling.mjs).
+  const box = H?.coupling?.boxes[id];
+  const mates = box ? H.coupling.pairs.filter((p) => p.a === id || p.b === id).slice(0, 4).map((p) => `${esc(N.get(p.a === id ? p.b : p.a).name)} ${p.n} of ${box.commits}`) : [];
+  const boxHTML = box ? `<div class="m">${box.commits} commit${box.commits === 1 ? "" : "s"}, ${box.alone} on its own${mates.length ? `<br>Changes with: ${mates.join(", ")}` : ""}</div>` : "";
+  tip.innerHTML = cgHTML ? `<b>${esc(n.name)}</b><div class="m">+${cg.add} −${cg.del} in ${cg.files.size} file${cg.files.size === 1 ? "" : "s"}${n.kind === "file" ? " · Double-click for the diff" : ""}</div>${cgHTML}` : `<b>${esc(n.name)}</b>${n.summary ? `<p>${esc(n.summary)}</p>` : ""}${where || meta || how ? `<div class="m">${[meta, how].filter(Boolean).map(esc).join(" · ")}</div>${where}` : ""}${boxHTML}`;
   tip.classList.add("on");
 }
 stage.addEventListener("pointerleave", () => { tipFor = null; tip.classList.remove("on"); });

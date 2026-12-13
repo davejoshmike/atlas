@@ -79,6 +79,14 @@ Publish `diffs.json` together with the page. **Code for Ask:** the build also wr
 3 MB (`--source-kb N`). Anyone who can open the page can read this code: for a map you'll share without the code, build
 with `--no-source` or set `"source": false` in the model. Files the model excludes (tests, styles) count as "off the map".
 
+**Changed together:** the build counts which boxes change in the same commit (`coupling.mjs`). `--summary` prints it
+with the commits behind each pair, and hovering a box shows it. Commits follow renames. To map a codebase's bounded
+contexts, make each context one container and read this list as questions, not verdicts: open the commits of a high
+pair and check the files before saying a boundary is wrong. Test-only edits, renames and config sweeps can all pair
+boxes. Following renames also carries commits from before a restructure into today's boxes, so use `--since` the
+restructure to judge today's boundaries. Set `"coupling"` in the model to change the counting: `{"level": 2, "minLines": 3, "maxBoxes": 4, "min": 3,
+"exclude": ["app-shell"]}` (those are the defaults, apart from `exclude`; quiet boxes are always left out).
+
 **Claude turns:** the plugin's hook (`hooks/hooks.json` → `turn-hook.mjs`) records what each Claude turn changes in
 repos that have `.atlas/model.json` and where a build has run in this clone (it leaves `.git/atlas/enabled`; a
 cloned repo that ships its own model stays untouched until then): a snapshot of the working tree when the person sends a prompt and when Claude
