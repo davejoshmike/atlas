@@ -10,6 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
+import { coupling } from "./coupling.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -809,7 +810,7 @@ if (!args.includes("--no-history") && git(["rev-parse", "--git-dir"])) {
   // "" (or false) hides the button. The absolute repo path goes in the page only when the template uses it.
   // --share builds the copy that gets published: no editor link, so no local path in it.
   const editorUrl = args.includes("--share") || model.editorUrl === false ? "" : typeof model.editorUrl === "string" ? model.editorUrl : "vscode://file/{path}:{line}";
-  history = { editorUrl, ...(editorUrl.includes("{path}") ? { repoPath: repo } : {}), diffs: Object.keys(diffs).length ? "diffs.json" : null, commits, turns };
+  history = { editorUrl, ...(editorUrl.includes("{path}") ? { repoPath: repo } : {}), diffs: Object.keys(diffs).length ? "diffs.json" : null, commits, turns, coupling: coupling(commits, nodes, model.coupling) };
 }
 
 // 6c. Source for "Ask Claude": a side file the page loads on the first question, then sends only the code under the
@@ -896,4 +897,10 @@ if (args.includes("--summary")) {
   const agg = new Map();
   for (const e of fileEdges.values()) { const a = g(e.s), b = g(e.t); if (a !== b) agg.set(a + " -> " + b, (agg.get(a + " -> " + b) || 0) + e.w); }
   console.log("connections:\n  " + [...agg].sort((x, y) => y[1] - x[1]).slice(0, 40).map(([k, w]) => `${k}  ${w}`).join("\n  "));
+  const c = history?.coupling;
+  if (c && c.counted) {
+    console.log(`changed together: ${c.single} of ${c.counted} commits stay in one box (changes under ${c.minLines} lines ignored${c.sweeps ? `, ${c.sweeps} sweeping commits skipped` : ""})`);
+    console.log("  " + Object.entries(c.boxes).sort((x, y) => y[1].commits - x[1].commits).map(([id, b]) => `${id} ${b.commits} (${Math.round((100 * b.alone) / b.commits)}% alone)`).join(", "));
+    for (const p of c.pairs.slice(0, 15)) console.log(`  ${p.a} + ${p.b}  ${p.n} (${p.share}% of the quieter one)  ${p.sh.slice(0, 8).join(" ")}${p.sh.length > 8 ? " …" : ""}`);
+  }
 }
