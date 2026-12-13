@@ -1,6 +1,6 @@
 ---
 name: atlas
-description: Map a codebase as nested boxes you open in place (the app, then frontend/backend/database, then meaningful groups, then files), with arrows and labelled gateways between them, published as a private interactive page. Use when the user types /atlas, lands in an unfamiliar repo and wants to "see" it, asks for an architecture map or diagram of a codebase, or wants the existing atlas refreshed after changes.
+description: Map a codebase as nested boxes you open in place (the app, then frontend/backend/database, then meaningful groups, then files), with arrows and labelled gateways between them, published as a private interactive page. Use when the user types /atlas, lands in an unfamiliar repo and wants to "see" it, asks for an architecture map or diagram of a codebase, asks where its bounded contexts or domain boundaries are, or wants the existing atlas refreshed after changes.
 argument-hint: "[repo path] [refresh]"
 ---
 
@@ -69,6 +69,20 @@ Files in this skill's folder (the base directory shown when this skill loads):
 6. **Reply in three lines or fewer:** the link, the top level in one sentence, and anything you couldn't place
    or weren't sure of. No walkthrough. The page is the explanation.
 
+**Bounded contexts (DDD):** when the person asks where the domain boundaries are, the containers are contexts, not
+tiers. A context is where one set of words has one meaning. If the app is simple CRUD there's little to draw: say so.
+- **Find them:** start from modules or projects with their own data and public contract. Then look for one name that
+  means two things (type names declared more than once) and two names that mean one thing.
+- **One container per context,** owning its domain code, its screens and its tests, so one feature counts once.
+  Inside it, group by layer (model, screens, tests). Put the hosts that wire everything together in their own
+  container, and the shared kernel in another, and mark both `"quiet": true`.
+- **Words:** write each summary in that context's own words. Where a name means something else next door, say so in a
+  note on the file.
+- **Relationships:** the code's arrows already show who depends on whom. Name the kind with `labels` when it's clear
+  (shared kernel, customer/supplier, anti-corruption layer), and leave it off when you'd be guessing.
+- **Check against history:** read "changed together" below, open the commits of each high pair, and report what you
+  found in them, not just the number.
+
 **History:** the build also reads the last 100 commits (first parent) unless `--no-history`; change the range
 with `--commits N` or `--since YYYY-MM-DD`. The page gets a timeline: pick a commit or drag across a range to
 light up what changed, see arrows that appeared or went away, and open just the changed boxes. Diffs go to
@@ -80,10 +94,9 @@ Publish `diffs.json` together with the page. **Code for Ask:** the build also wr
 with `--no-source` or set `"source": false` in the model. Files the model excludes (tests, styles) count as "off the map".
 
 **Changed together:** the build counts which boxes change in the same commit (`coupling.mjs`). `--summary` prints it
-with the commits behind each pair, and hovering a box shows it. Commits follow renames. To map a codebase's bounded
-contexts, make each context one container and read this list as questions, not verdicts: open the commits of a high
-pair and check the files before saying a boundary is wrong. Test-only edits, renames and config sweeps can all pair
-boxes. Following renames also carries commits from before a restructure into today's boxes, so use `--since` the
+with the commits behind each pair, and hovering a box shows it. Commits follow renames. Read the list as questions,
+not verdicts: open the commits of a high pair and check the files before saying a boundary is wrong. Test-only edits,
+renames and config sweeps can all pair boxes. Following renames also carries commits from before a restructure into today's boxes, so use `--since` the
 restructure to judge today's boundaries. Set `"coupling"` in the model to change the counting: `{"level": 2, "minLines": 3, "maxBoxes": 4, "min": 3,
 "exclude": ["app-shell"]}` (those are the defaults, apart from `exclude`; quiet boxes are always left out).
 
