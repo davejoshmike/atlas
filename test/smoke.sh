@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Smoke test: every script parses, and Atlas can build a map of its own repo.
 set -euo pipefail
-root="$(cd "$(dirname "$0")/.." && pwd)"
+root="$(cd "$(dirname "$0")/.." && { pwd -W 2>/dev/null || pwd; })" # -W: Git Bash, a path Node can read from the JSON
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
