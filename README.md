@@ -2,6 +2,15 @@
 
 **See a codebase as boxes you open in place, and see what changed.**
 
+> **This is a fork** of [papapitufo/atlas](https://github.com/papapitufo/atlas) (MIT), aimed at mapping bounded
+> contexts. It adds:
+> - **C# and Razor arrows**, within `.csproj` references.
+> - **Changed together:** which boxes change in the same commit, in `--summary` and on hover.
+> - **History that follows renames**, so a moved file keeps its past.
+> - **Skill guidance for bounded contexts**, and tests that pass on Windows.
+>
+> To install this fork, put its owner in place of `papapitufo` in the first install command below.
+
 Atlas is a Claude Code plugin. Run `/atlas` in a repo. Claude reads the code and groups it by what it *does*,
 then a builder adds the facts (real imports, database tables, outside services, git history). The result is a
 single interactive page: the app as one box, which opens into frontend / backend / database, then meaningful
