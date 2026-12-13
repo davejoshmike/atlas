@@ -712,9 +712,10 @@ if (!args.includes("--no-history") && git(["rev-parse", "--git-dir"])) {
   const n = +(argVal("--commits") || 100), since = argVal("--since");
   const log = git(["log", "--first-parent", "--diff-merges=first-parent", "-M", `-n${n}`, ...(since ? [`--since=${since}`] : []), "--format=%x1e%H%x1f%h%x1f%an%x1f%aI%x1f%s", "--numstat", "--summary"]).toString();
   const placeOf = (p) => (owner.has(p) ? fid(p) : (leafRules.find((r) => r.res.some((re) => re.test(p))) || {}).id || null);
-  // Fill c.files from `--numstat --summary` lines; changes outside the map only count.
-  const readChanges = (c, rest) => {
-    const created = new Set(), deleted = new Set();
+  // Fill c.files from `--numstat --summary` lines; changes outside the map only count. With `moved` (commits, read
+  // newest first) a file is placed and listed under the name it has now; `was` keeps the name it had in that commit.
+  const readChanges = (c, rest, moved) => {
+    const created = new Set(), deleted = new Set(), renames = [];
     for (const line of rest) {
       const m = line.match(/^ (create|delete) mode \d+ (.+)$/); if (m) (m[1] === "create" ? created : deleted).add(m[2]);
     }
@@ -724,18 +725,25 @@ if (!args.includes("--no-history") && git(["rev-parse", "--git-dir"])) {
       const br = p.match(/^(.*)\{(.*) => (.*)\}(.*)$/), plain = p.match(/^(.+) => (.+)$/);
       if (br) { from = (br[1] + br[2] + br[4]).replace(/\/\//g, "/"); p = (br[1] + br[3] + br[4]).replace(/\/\//g, "/"); }
       else if (plain) { from = plain[1]; p = plain[2]; }
-      const node = placeOf(p) || (from && placeOf(from));
+      const now = moved?.get(p) ?? p;
+      if (from) renames.push([from, p, now]);
+      const node = placeOf(now) || placeOf(p) || (from && placeOf(from));
       if (!node) { c.out++; continue; }
-      c.files.push({ p, n: node, add: +m[1] || 0, del: +m[2] || 0, st: created.has(p) ? "A" : deleted.has(p) ? "D" : from ? "R" : "M", ...(from ? { from } : {}) });
+      c.files.push({ p: now, n: node, add: +m[1] || 0, del: +m[2] || 0, st: created.has(p) ? "A" : deleted.has(p) ? "D" : from ? "R" : "M", ...(from ? { from } : {}), ...(now !== p ? { was: p } : {}) });
     }
+    if (!moved) return;
+    // Before this commit, a name created or renamed into here belonged to some other file.
+    for (const p of created) moved.delete(p);
+    for (const [, p] of renames) moved.delete(p);
+    for (const [from, , now] of renames) moved.set(from, now);
   };
-  const commits = [];
+  const commits = [], moved = new Map();
   for (const rec of log.split("\x1e").slice(1)) {
     const [head, ...rest] = rec.split("\n");
     const [h, sh, a, d, subj] = head.split("\x1f");
     const c = { h, sh, a, d, s: subj, files: [], out: 0, edges: { add: [], del: [] } };
     Object.defineProperties(c, { base: { value: h + "^" }, head: { value: h } });
-    readChanges(c, rest);
+    readChanges(c, rest, moved);
     commits.push(c);
   }
   commits.reverse(); // oldest first, left to right
@@ -759,7 +767,9 @@ if (!args.includes("--no-history") && git(["rev-parse", "--git-dir"])) {
   const all = [...commits, ...turns];
   // arrows before/after, for changed code files only, read in one batch through git cat-file
   const want = [];
-  for (const c of all) for (const f of c.files) if (langOf(f.p)) { want.push(`${c.head}:${f.p}`, `${c.base}:${f.from || f.p}`); }
+  // git knows a file by the name it had in that commit
+  const atTime = (f) => f.was || f.p;
+  for (const c of all) for (const f of c.files) if (langOf(atTime(f))) { want.push(`${c.head}:${atTime(f)}`, `${c.base}:${f.from || atTime(f)}`); }
   const blobs = new Map();
   if (want.length) {
     const buf = git(["cat-file", "--batch"], want.join("\n") + "\n");
@@ -773,9 +783,10 @@ if (!args.includes("--no-history") && git(["rev-parse", "--git-dir"])) {
   }
   const nodeOfPath = (p) => placeOf(p);
   for (const c of all) for (const f of c.files) {
-    if (!langOf(f.p)) continue;
+    const at = atTime(f);
+    if (!langOf(at)) continue;
     const imp = (t, p) => (t == null ? new Set() : new Set(scanImports(p, t).local.map(nodeOfPath).filter(Boolean)));
-    const after = imp(blobs.get(`${c.head}:${f.p}`), f.p), before = imp(blobs.get(`${c.base}:${f.from || f.p}`), f.from || f.p);
+    const after = imp(blobs.get(`${c.head}:${at}`), at), before = imp(blobs.get(`${c.base}:${f.from || at}`), f.from || at);
     const me = f.n;
     for (const t of after) if (!before.has(t) && t !== me) c.edges.add.push([me, t]);
     for (const t of before) if (!after.has(t) && t !== me) c.edges.del.push([me, t]);
@@ -785,12 +796,12 @@ if (!args.includes("--no-history") && git(["rev-parse", "--git-dir"])) {
   if (!args.includes("--no-diffs")) for (const c of [...turns].reverse().concat([...commits].reverse())) {
     if (total > CAP_ALL || !c.files.length) continue;
     const out_ = git(c.turn ? ["diff", "--no-color", "-U3", "-M", c.base, c.head] : ["show", "--format=", "--no-color", "-U3", "-M", "--diff-merges=first-parent", c.h]); if (!out_) continue;
-    const onMap = new Set(c.files.map((f) => f.p)), per = {};
+    const onMap = new Map(c.files.map((f) => [atTime(f), f])), per = {};
     for (const chunk of out_.toString().split(/^(?=diff --git )/m)) {
-      const m = chunk.match(/^diff --git a\/(.+?) b\/(.+)$/m); if (!m || !onMap.has(m[2])) continue;
+      const m = chunk.match(/^diff --git a\/(.+?) b\/(.+)$/m), f = m && onMap.get(m[2]); if (!f) continue;
       const body = chunk.length > CAP_FILE ? chunk.slice(0, CAP_FILE) + "\n… (cut)" : chunk;
-      per[m[2]] = body; total += body.length;
-      const f = c.files.find((x) => x.p === m[2]), hl = body.match(/^@@ -\d+(?:,\d+)? \+(\d+)/m); if (f && hl) f.line = +hl[1];
+      per[f.p] = body; total += body.length;
+      const hl = body.match(/^@@ -\d+(?:,\d+)? \+(\d+)/m); if (hl) f.line = +hl[1];
     }
     diffs[c.h] = per;
   }

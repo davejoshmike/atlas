@@ -619,8 +619,9 @@ function computeChanges() {
       for (const id of chains.get(f.n)) {
         const v = chg.get(id) || chg.set(id, { add: 0, del: 0, files: new Map() }).get(id);
         v.add += f.add; v.del += f.del;
-        const ff = v.files.get(f.p) || v.files.set(f.p, { p: f.p, add: 0, del: 0, st: f.st, commits: [] }).get(f.p);
+        const ff = v.files.get(f.p) || v.files.set(f.p, { p: f.p, add: 0, del: 0, st: f.st, commits: [], names: new Set() }).get(f.p);
         ff.add += f.add; ff.del += f.del; ff.commits.push(c.h); if (f.st === "A" || f.st === "D") ff.st = f.st;
+        for (const x of [f.from, f.was, f.p]) if (x) ff.names.add(x); // a git command needs the earlier names too
       }
       if (f.st === "A" && f.n.startsWith("f:")) chg.get(f.n).added = true;
     }
@@ -724,7 +725,8 @@ document.getElementById("diffX").onclick = () => diffBox.classList.remove("on");
 document.getElementById("diffCp").onclick = async () => {
   const p = diffBox.dataset.path, info = chg?.get("f:" + p)?.files.get(p), shas = info?.commits || [];
   const first = byH.get(shas[0]), last = byH.get(shas[shas.length - 1]);
-  const cmd = first?.ra ? `git diff ${shq(first.ra)} ${shq(last.rb)} -- ${shq(p)}` : shas.length > 1 ? `git diff ${shq(first.sh + "^")} ${shq(last.sh)} -- ${shq(p)}` : `git show ${shq(first ? first.sh : "HEAD")} -- ${shq(p)}`;
+  const paths = (info ? [...info.names] : [p]).map(shq).join(" "); // every name the file has had
+  const cmd = (first?.ra ? `git diff ${shq(first.ra)} ${shq(last.rb)}` : shas.length > 1 ? `git diff ${shq(first.sh + "^")} ${shq(last.sh)}` : `git show ${shq(first ? first.sh : "HEAD")}`) + " -- " + paths;
   try { await navigator.clipboard.writeText(cmd); flash("Copied: " + cmd); } catch { flash(cmd); }
 };
 document.getElementById("diffAsk").onclick = () => { const id = "f:" + diffBox.dataset.path; if (sampler && N.has(id)) { openAsk(id); askChange(id); } else flash("Asking Claude isn't available here."); };
