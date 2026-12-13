@@ -24,6 +24,8 @@ const hook = (repo, ev, prompt = "") => spawnSync(process.execPath, [path.join(d
 const turn = (repo) => { hook(repo, "start", "edit a"); fs.writeFileSync(path.join(repo, "a.js"), `export const a = ${Math.random()};\n`); hook(repo, "stop"); };
 const build = (repo, env = {}) => spawnSync(process.execPath, [path.join(dir, "build.mjs"), path.join(repo, ".atlas", "model.json")], { env: { ...process.env, ...env }, encoding: "utf8" });
 const turns = (repo) => fs.existsSync(path.join(repo, ".git", "atlas", "turns.jsonl"));
+// Windows: the build the hook starts in the background can still hold the folder, and a leftover temp folder is harmless.
+const drop = (repo) => { try { fs.rmSync(repo, { recursive: true, force: true }); } catch {} };
 
 test("a cloned repo with a model is ignored until /atlas runs in it", () => {
   const repo = clone();
@@ -35,12 +37,12 @@ test("a cloned repo with a model is ignored until /atlas runs in it", () => {
   assert.ok(fs.existsSync(path.join(repo, ".git", "atlas", "enabled")));
   turn(repo);
   assert.equal(turns(repo), true);
-  fs.rmSync(repo, { recursive: true, force: true });
+  drop(repo);
 });
 
 test("a rebuild started by the hook doesn't opt the repo in", () => {
   const repo = clone();
   assert.equal(build(repo, { ATLAS_HOOK: "1" }).status, 0);
   assert.equal(fs.existsSync(path.join(repo, ".git", "atlas", "enabled")), false);
-  fs.rmSync(repo, { recursive: true, force: true });
+  drop(repo);
 });
