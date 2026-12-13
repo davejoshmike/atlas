@@ -11,8 +11,8 @@ box in place, arrows attach to the deepest open box, and arrows leaving an open 
 its border. Hovering shows one line. Your job is the **meaning**. The builder works out the **facts**.
 
 Files in this skill's folder (the base directory shown when this skill loads):
-- `build.mjs`: scans the repo (JS/TS, Java/Kotlin, Python, C/C++, Go, Rust, and Apex classes/triggers and Lightning Web
-  Components for Salesforce DX), places every file in your groups, derives arrows
+- `build.mjs`: scans the repo (JS/TS, Java/Kotlin, Python, C/C++, C# and Razor, Go, Rust, and Apex classes/triggers and
+  Lightning Web Components for Salesforce DX), places every file in your groups, derives arrows
   from real imports, detects outside services, and writes `atlas.html` + `index.json` beside the model.
 - `viewer.html`: the page. **Don't restyle or edit it** for a single repo.
 - `examples/shelf.json`: a complete model of a made-up Next.js app (website, admin, server, database,
@@ -169,6 +169,14 @@ across workspace crates too (`pub use x::*` is followed). `mod` lines make no ar
 code writes them, with underscores: `"packages": ["aws_sdk_*", "reqwest"]`. With `"tables": true`, a SeaORM entity
 links to its `table_name`, and SQL in a string (`FROM orders`) links to that table. Not read: `#[path]`, modules made
 by macros, and a `[lib]` or `[[bin]]` with its own name or path. Good `exclude` entries: `"**/benches/**"`.
+
+**C#:** a file links to the files that declare the type names and extension methods it uses, in the namespaces its
+`using`s open (global usings and `_Imports.razor` count). Each `.csproj` bounds that: only referenced projects, and
+only their public types unless `InternalsVisibleTo` says otherwise. `.razor` files are components, linked by their
+tags. `bin/` and `obj/` beside a `.csproj` are skipped. Outside namespaces can be matched with `"packages":
+["Microsoft.EntityFrameworkCore*"]`. Names are matched, not compiled, so not read: a type written only by its full
+name, extension methods on a type from elsewhere when the name is common, and source generators. Good `exclude`
+entries: `"**/Migrations/**"`, `"**/*.Designer.cs"`.
 
 **Salesforce DX:** each package directory in `sfdx-project.json` (`force-app`, `2gp-packages/<name>`, …) is one
 Apex namespace. A class links to the classes in its own namespace whose names it uses. LWC `c/…` and
