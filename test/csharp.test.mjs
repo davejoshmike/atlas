@@ -26,10 +26,7 @@ const repoFiles = {
   "Tests/Shop.Tests.csproj": project(ref("Core")),
   "Tests/Usings.cs": "global using Shop.Orders;\n",
   "Tests/StoreTests.cs": "namespace Shop.Tests;\n\npublic class StoreTests\n{\n    Store? store;\n}\n",
-  "Web/Alias.cs": "using Basket = global::Shop.Orders.Order;\nnamespace Shop.Web;\n\npublic class Alias { Basket? basket; }\n",
 };
-// Visual Studio saves files with a byte-order mark, which sits in front of the first line's using or @using.
-for (const f of ["Core/Store.cs", "Web/_Imports.razor"]) repoFiles[f] = "﻿" + repoFiles[f];
 
 test("arrows follow usings and project references", () => {
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), "atlas-cs-"));
@@ -48,7 +45,6 @@ test("arrows follow usings and project references", () => {
     "Core/Store.cs > Contracts/Order.cs",
     "Core/Store.cs > lib",
     "Tests/StoreTests.cs > Core/Store.cs",
-    "Web/Alias.cs > Contracts/Order.cs",
     "Web/Pages/Cart.razor > Contracts/Order.cs",
     "Web/Pages/Cart.razor > Web/Pages/OrderRow.razor",
   ]);

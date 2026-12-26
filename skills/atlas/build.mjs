@@ -360,12 +360,11 @@ const reachOf = (p) => { // the project and everything it references, directly o
   return csReach.get(p);
 };
 // Comments and literals are matched together, left to right, so a quote in a comment (or // in a string) is harmless.
-// The byte-order mark Visual Studio writes goes too: it would hide a `using` on the first line.
-const csCode = (f, raw, text = raw.replace(/^﻿/, "")) => (f.endsWith(".razor")
+const csCode = (f, text) => (f.endsWith(".razor")
   // markup: keep attribute values (they hold code) and drop plain text between tags, where any word could name a type
   ? text.replace(/@\*[\s\S]*?\*@|<!--[\s\S]*?-->|\/\*[\s\S]*?\*\/|(?<=^|[\s;{}])\/\/[^\n]*/gm, " ").replace(/>[^<>@{}();=]*</g, "> <")
   : text.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*|"""[\s\S]*?"""|@\$?"(?:""|[^"])*"|\$?"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])'/g, " "));
-const csUsings = (code) => [...code.matchAll(/^[ \t]*@?(global[ \t]+)?using[ \t]+(static[ \t]+|\w+[ \t]*=[ \t]*)?(?:global::)?([\w.]+)(?=[ \t]*(?:;|\r?$))/gm)]
+const csUsings = (code) => [...code.matchAll(/^[ \t]*@?(global[ \t]+)?using[ \t]+(static[ \t]+|\w+[ \t]*=[ \t]*)?([\w.]+)(?=[ \t]*(?:;|\r?$))/gm)]
   .map((m) => ({ global: !!m[1], type: !!m[2], name: m[3] }));
 const csImportFiles = csFiles.filter((f) => path.posix.basename(f) === "_Imports.razor")
   .sort((a, b) => dirOf(b).length - dirOf(a).length); // nearest first
@@ -373,7 +372,7 @@ const razorImportsOf = (f) => csImportFiles.filter((i) => i !== f && (!dirOf(i) 
 function razorNamespace(f, code) {
   const own = code.match(/^@namespace[ \t]+([\w.]+)/m); if (own) return own[1];
   const under = (base, from) => [base, ...path.posix.relative(from || ".", dirOf(f) || ".").split("/")].filter(Boolean).join(".");
-  for (const i of razorImportsOf(f)) { const m = csCode(i, src.get(i)).match(/^@namespace[ \t]+([\w.]+)/m); if (m) return under(m[1], dirOf(i)); }
+  for (const i of razorImportsOf(f)) { const m = src.get(i).match(/^@namespace[ \t]+([\w.]+)/m); if (m) return under(m[1], dirOf(i)); }
   const p = csProjectOf(f);
   return under(p ? p.root : "", p ? p.dir : "");
 }
@@ -411,7 +410,7 @@ function csImports(f, text) {
   if (razor) see(razorNamespace(f, code));
   else for (const m of code.matchAll(/^[ \t]*namespace[ \t]+([\w.]+)/gm)) see(m[1]);
   const usings = [...csUsings(code), ...(csGlobals.get(me) || []), ...(me?.usings || []).map((name) => ({ name })),
-    ...(razor ? razorImportsOf(f).flatMap((i) => csUsings(csCode(i, src.get(i)))) : [])];
+    ...(razor ? razorImportsOf(f).flatMap((i) => csUsings(src.get(i))) : [])];
   for (const u of usings) {
     if (u.type) { // using static A.B.Type; or using Alias = A.B.Type;
       const dot = u.name.lastIndexOf("."), hit = (csDecls.get(u.name.slice(dot + 1)) || []).filter((d) => d.ns === u.name.slice(0, Math.max(0, dot)) && csSees(me, d));
