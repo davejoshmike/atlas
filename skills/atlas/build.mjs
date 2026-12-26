@@ -23,7 +23,7 @@ const outArg = args.indexOf("--out");
 const out = outArg > -1 ? path.resolve(args[outArg + 1]) : path.join(modelDir, "atlas.html");
 
 const globRe = (g) => new RegExp("^" + g.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*\*\/?/g, "\u0000").replace(/\*/g, "[^/]*").replace(/\?/g, "[^/]").replace(/\u0000/g, ".*") + "$");
-const LANG = { ".ts": "js", ".tsx": "js", ".mts": "js", ".cts": "js", ".js": "js", ".jsx": "js", ".mjs": "js", ".cjs": "js", ".java": "jvm", ".kt": "jvm", ".cls": "jvm", ".trigger": "jvm", ".py": "py", ".c": "cpp", ".cc": "cpp", ".cpp": "cpp", ".cxx": "cpp", ".h": "cpp", ".hh": "cpp", ".hpp": "cpp", ".hxx": "cpp", ".ipp": "cpp", ".go": "go", ".rs": "rs", ".cs": "cs", ".razor": "cs" };
+const LANG = { ".ts": "js", ".tsx": "js", ".mts": "js", ".cts": "js", ".js": "js", ".jsx": "js", ".mjs": "js", ".cjs": "js", ".java": "jvm", ".kt": "jvm", ".cls": "jvm", ".trigger": "jvm", ".py": "py", ".c": "cpp", ".cc": "cpp", ".cpp": "cpp", ".cxx": "cpp", ".h": "cpp", ".hh": "cpp", ".hpp": "cpp", ".hxx": "cpp", ".ipp": "cpp", ".go": "go", ".rs": "rs" };
 // Salesforce Apex reads like Java. .cls is also LaTeX's class file, so Apex only counts inside classes/ (and triggers/).
 const APEX_DIR = { ".cls": "classes", ".trigger": "triggers" };
 const isApex = (f) => { const d = APEX_DIR[path.extname(f)]; return !!d && f.split("/").slice(0, -1).includes(d); };
@@ -32,16 +32,12 @@ const SKIP = ["node_modules", "dist", "build", "target", "out", ".next", "covera
 const exclude = (model.exclude || []).map(globRe);
 
 // 1. Files
-const files = [], packageJsons = [], csprojFiles = [];
+const files = [], packageJsons = [];
 (function walk(dir) {
-  const entries = fs.readdirSync(path.join(repo, dir), { withFileTypes: true });
-  const dotnet = entries.some((e) => e.name.endsWith(".csproj")); // its bin and obj are build output
-  for (const e of entries) {
+  for (const e of fs.readdirSync(path.join(repo, dir), { withFileTypes: true })) {
     const rel = dir ? `${dir}/${e.name}` : e.name;
     if (e.name.startsWith(".") || SKIP.includes(e.name) || exclude.some((r) => r.test(rel) || r.test(rel + "/"))) continue;
-    if (dotnet && e.isDirectory() && (e.name === "bin" || e.name === "obj")) continue;
     if (e.name === "package.json") packageJsons.push(rel);
-    if (e.name.endsWith(".csproj") && !e.isDirectory()) csprojFiles.push(rel);
     if (e.isDirectory()) walk(rel);
     else if (exts.includes(path.extname(e.name)) && !e.name.endsWith(".d.ts") && (!APEX_DIR[path.extname(e.name)] || isApex(rel))) files.push(rel);
   }
@@ -340,89 +336,6 @@ function cppImports(f, text) {
   }
   return { local: [...local], external };
 }
-// C#: a namespace is a package, `using` brings one in, and a file links to the files that declare the type names (and
-// extension methods) it uses. A .csproj bounds what a name can reach: only projects it references, and only their
-// public types (or internal ones, for a project listed in InternalsVisibleTo). Razor files also get the usings of the
-// _Imports.razor files above them, and each .razor file is itself a type: a component, used as a tag.
-const dirOf = (f) => (f.includes("/") ? f.slice(0, f.lastIndexOf("/")) : "");
-const csFiles = files.filter((f) => langOf(f) === "cs");
-const csProjects = csprojFiles.map((p) => {
-  const xml = fs.readFileSync(path.join(repo, p), "utf8").replace(/<!--[\s\S]*?-->/g, ""), dir = dirOf(p), name = path.posix.basename(p, ".csproj");
-  const all = (re) => [...xml.matchAll(re)].map((m) => m[1].trim());
-  return { p, dir, name, root: all(/<RootNamespace>([^<]+)<\/RootNamespace>/g)[0] || name,
-    refs: all(/<ProjectReference\s+Include="([^"]+)"/g).map((r) => path.posix.join(dir, r.replace(/\\/g, "/"))),
-    usings: all(/<Using\s+Include="([^"]+)"/g), friends: new Set(all(/<InternalsVisibleTo\s+Include="([^",]+)/g)) };
-}).sort((a, b) => b.dir.length - a.dir.length);
-const csProjectOf = (f) => csProjects.find((p) => !p.dir || f.startsWith(p.dir + "/"));
-const csByPath = new Map(csProjects.map((p) => [p.p, p])), csReach = new Map();
-const reachOf = (p) => { // the project and everything it references, directly or not
-  if (!csReach.has(p)) { const seen = new Set([p]); for (const x of seen) for (const r of x.refs) if (csByPath.has(r)) seen.add(csByPath.get(r)); csReach.set(p, seen); }
-  return csReach.get(p);
-};
-// Comments and literals are matched together, left to right, so a quote in a comment (or // in a string) is harmless.
-const csCode = (f, text) => (f.endsWith(".razor")
-  // markup: keep attribute values (they hold code) and drop plain text between tags, where any word could name a type
-  ? text.replace(/@\*[\s\S]*?\*@|<!--[\s\S]*?-->|\/\*[\s\S]*?\*\/|(?<=^|[\s;{}])\/\/[^\n]*/gm, " ").replace(/>[^<>@{}();=]*</g, "> <")
-  : text.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*|"""[\s\S]*?"""|@\$?"(?:""|[^"])*"|\$?"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])'/g, " "));
-const csUsings = (code) => [...code.matchAll(/^[ \t]*@?(global[ \t]+)?using[ \t]+(static[ \t]+|\w+[ \t]*=[ \t]*)?([\w.]+)(?=[ \t]*(?:;|\r?$))/gm)]
-  .map((m) => ({ global: !!m[1], type: !!m[2], name: m[3] }));
-const csImportFiles = csFiles.filter((f) => path.posix.basename(f) === "_Imports.razor")
-  .sort((a, b) => dirOf(b).length - dirOf(a).length); // nearest first
-const razorImportsOf = (f) => csImportFiles.filter((i) => i !== f && (!dirOf(i) || f.startsWith(dirOf(i) + "/")) && csProjectOf(i) === csProjectOf(f));
-function razorNamespace(f, code) {
-  const own = code.match(/^@namespace[ \t]+([\w.]+)/m); if (own) return own[1];
-  const under = (base, from) => [base, ...path.posix.relative(from || ".", dirOf(f) || ".").split("/")].filter(Boolean).join(".");
-  for (const i of razorImportsOf(f)) { const m = src.get(i).match(/^@namespace[ \t]+([\w.]+)/m); if (m) return under(m[1], dirOf(i)); }
-  const p = csProjectOf(f);
-  return under(p ? p.root : "", p ? p.dir : "");
-}
-const csDecls = new Map(), csSpaces = new Set(), csGlobals = new Map();
-const declare = (name, d) => (csDecls.get(name) || csDecls.set(name, []).get(name)).push(d);
-const addSpace = (ns) => { for (let n = ns; n; n = n.slice(0, Math.max(0, n.lastIndexOf(".")))) csSpaces.add(n); };
-for (const f of csFiles) {
-  const proj = csProjectOf(f), code = csCode(f, src.get(f));
-  for (const u of csUsings(code)) if (u.global) (csGlobals.get(proj) || csGlobals.set(proj, []).get(proj)).push(u);
-  if (f.endsWith(".razor")) {
-    if (path.posix.basename(f) === "_Imports.razor") continue;
-    const ns = razorNamespace(f, code);
-    addSpace(ns); declare(path.posix.basename(f, ".razor"), { f, ns, pub: true, proj });
-    continue;
-  }
-  for (const m of src.get(f).matchAll(/^\s*\[assembly:\s*InternalsVisibleTo\("([^",]+)/gm)) proj?.friends.add(m[1]);
-  const spaces = [...code.matchAll(/^[ \t]*namespace[ \t]+([\w.]+)/gm)];
-  for (const m of spaces) addSpace(m[1]);
-  const spaceAt = (i) => spaces.reduce((ns, m) => (m.index < i ? m[1] : ns), "");
-  // only the outermost types: a nested one is reached through the type around it
-  const types = [...code.matchAll(/^([ \t]*)((?:(?:public|internal|private|protected|file|static|sealed|abstract|partial|readonly|ref|unsafe|new)[ \t]+)*)(?:record[ \t]+(?:class|struct)|class|struct|interface|enum|record|delegate[ \t]+[\w<>\[\],.? ]+?)[ \t]+([A-Za-z_]\w*)/gm)];
-  const top = Math.min(...types.map((m) => m[1].length));
-  for (const m of types) if (m[1].length === top && !/\b(private|protected|file)\b/.test(m[2])) declare(m[3], { f, ns: spaceAt(m.index), pub: /\bpublic\b/.test(m[2]), proj });
-  for (const m of code.matchAll(/^[ \t]*((?:(?:public|internal)[ \t]+)*)static[ \t]+[^=;(){}\n]*?\b([A-Za-z_]\w*)(?:<[^>\n]*>)?[ \t]*\(\s*this\s/gm)) declare(m[2], { f, ns: spaceAt(m.index), pub: /\bpublic\b/.test(m[1]), proj });
-}
-const csSees = (me, d) => {
-  if (!d.proj) return true;
-  if (!me) return d.pub; // outside every project (an old path, in history): nothing says what it may reach
-  return d.proj === me || (reachOf(me).has(d.proj) && (d.pub || d.proj.friends.has(me.name)));
-};
-function csImports(f, text) {
-  const me = csProjectOf(f), code = csCode(f, text), razor = f.endsWith(".razor");
-  const local = new Set(), external = [], scope = new Set([""]);
-  const see = (ns) => { for (let n = ns; n; n = n.slice(0, Math.max(0, n.lastIndexOf(".")))) scope.add(n); }; // a namespace sees its parents
-  if (razor) see(razorNamespace(f, code));
-  else for (const m of code.matchAll(/^[ \t]*namespace[ \t]+([\w.]+)/gm)) see(m[1]);
-  const usings = [...csUsings(code), ...(csGlobals.get(me) || []), ...(me?.usings || []).map((name) => ({ name })),
-    ...(razor ? razorImportsOf(f).flatMap((i) => csUsings(src.get(i))) : [])];
-  for (const u of usings) {
-    if (u.type) { // using static A.B.Type; or using Alias = A.B.Type;
-      const dot = u.name.lastIndexOf("."), hit = (csDecls.get(u.name.slice(dot + 1)) || []).filter((d) => d.ns === u.name.slice(0, Math.max(0, dot)) && csSees(me, d));
-      if (hit.length) { for (const d of hit) local.add(d.f); continue; }
-    }
-    scope.add(u.name);
-    if (!csSpaces.has(u.name)) external.push(u.name);
-  }
-  for (const w of new Set(code.match(/[A-Za-z_]\w*/g))) for (const d of csDecls.get(w) || []) if (scope.has(d.ns) && csSees(me, d)) local.add(d.f);
-  return { local: [...local].filter((x) => x !== f), external };
-}
-
 // Go: a package is a folder, and go.mod gives the module path, so an import path names a folder in the repo.
 // A file links to the files of an imported package that declare the names it uses (alias.Name), and to the files of
 // its own package whose top-level names it uses. Methods aren't indexed: they're reached through values, not names.
@@ -475,7 +388,7 @@ function goImports(f, text) {
   for (const x of goPkgs.get(me.dir) || []) if (x.f !== f && x.pkg === me.pkg && [...x.names].some((n) => words.has(n))) local.add(x.f);
   return { local: [...local].filter((x) => x !== f), external };
 }
-const importsOf = { js: jsImports, jvm: jvmImports, py: pyImports, cpp: cppImports, go: goImports, rs: rsImports, cs: csImports };
+const importsOf = { js: jsImports, jvm: jvmImports, py: pyImports, cpp: cppImports, go: goImports, rs: rsImports };
 const scanImports = (f, text) => importsOf[langOf(f)]?.(f, text) ?? { local: [], external: [] };
 
 // 3b. Tables: read from Drizzle (pgTable/mysqlTable/sqliteTable), JPA @Entity classes, SQL CREATE TABLE and Prisma models.
@@ -591,7 +504,6 @@ function summaryOf(f, text) {
   if (langOf(f) === "js") body = body.replace(/^\s*import[\s\S]*?from\s*["'][^"']+["'];?|^\s*import\s*["'][^"']+["'];?/gm, "");
   else if (langOf(f) === "rs") body = body.replace(/^\s*#!?\[[^\n]*\]\s*$/gm, "").replace(/^\s*(pub\s+)?(use|mod|extern\s+crate)\s[^;{]*;\s*$/gm, "");
   else if (langOf(f) === "go") body = body.replace(/^\/\/(go:build|\s*\+build|\s*Code generated)[^\n]*$/gm, "").replace(/^import\s*\([^)]*\)/m, "").replace(/^\s*(package|import)\s[^\n]*$/gm, "");
-  else if (langOf(f) === "cs") body = body.replace(/^\s*((global\s+)?using\s[^;\n]*;|namespace\s[^\n]*|\{|@(page|using|inject|namespace|layout|inherits|implements|attribute|typeparam)\b[^\n]*)\s*$/gm, "").replace(/@\*([\s\S]*?)\*@/g, "/*$1*/");
   else body = body.replace(/^\s*(package|import|from)\s[^\n]*$/gm, "").replace(/^#![^\n]*$/m, "");
   // The run of comments at the top (annotations between them allowed), up to the first code.
   const blocks = [];
@@ -599,10 +511,7 @@ function summaryOf(f, text) {
     rest = rest.replace(/^\s*(@\w+(\([^)]*\))?\s*)+(?=\/\*)/, "").trimStart();
     const m = rest.match(COMMENT);
     if (!m) break;
-    let comment = (m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5]).split("\n").map((l) => l.trim().replace(/^(\/\/+!?|\*|#+)\s?/, ""));
-    // C# doc comments are XML: <see cref="A.B"/> reads as B, other tags go
-    if (langOf(f) === "cs") comment = comment.map((l) => l.replace(/<(?:see|paramref)\s+(?:cref|name|langword)="(?:[^"]*\.)?([^"]+)"\s*\/>/g, "$1").replace(/<\/?[a-z]+(\s[^<>]*)?\/?>/g, "").trim());
-    blocks.push(comment);
+    blocks.push((m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5]).split("\n").map((l) => l.trim().replace(/^(\/\/+!?|\*|#+)\s?/, "")));
     rest = rest.slice(m[0].length);
   }
   const flat = (ls) => ls.filter((l) => !/^[-=*#/_~+ ]+$/.test(l)).join(" ").replace(/\s+/g, " ").trim(); // no ----- rules
@@ -922,8 +831,7 @@ function redact(t) {
   return t.replace(SECRET_KV, (m, k, q, v) => (/^(process\.env|import\.meta|\$\{)/.test(v) ? m : (masked++, `${k}${q}[secret removed]${q}`)));
 }
 const DECL = {
-  cs: /^\s*((public|internal|protected|private|static|sealed|abstract|partial|readonly|virtual|override|async|file)\s+)+[\w<>\[\],.? ]*\w+\s*[({=:<;]?|^\s*(class|interface|enum|record|struct)\s+\w+|^@(page|inject|code)\b/,
-  js:/^\s*(export\s+(default\s+)?)?(async\s+)?(function\*?|class|interface|type|enum|const|let)\s+[\w$]+|^\s*export\s+\{|^\s*(public|private|protected|static|async|get|set)?\s*[\w$]+\s*\([^)]*\)\s*[:{]/,
+  js: /^\s*(export\s+(default\s+)?)?(async\s+)?(function\*?|class|interface|type|enum|const|let)\s+[\w$]+|^\s*export\s+\{|^\s*(public|private|protected|static|async|get|set)?\s*[\w$]+\s*\([^)]*\)\s*[:{]/,
   jvm: /^\s*(@\w+|((public|private|protected|internal|static|final|abstract|open|data|override|suspend)\s+)*(class|interface|enum|record|object|fun|val|var|void|[A-Z][\w<>,\[\] ?]*)\s+\w+\s*[({=:<]?)/,
   py: /^\s*(async\s+)?(def|class)\s+\w+|^[A-Z_][A-Z0-9_]*\s*=/,
   rs: /^\s*(pub(\([\w:\s]+\))?\s+)?((async|const|unsafe)\s+)*(fn|struct|enum|trait|impl|mod|type|static|const|macro_rules!)\b/,
