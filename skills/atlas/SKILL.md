@@ -227,7 +227,9 @@ when it is under a project's name or `<RootNamespace>`; any other `using`, and a
 declare (`new Stripe.ChargeService()`), is outside, named as written: `"packages": ["Amazon.*", "StackExchange.Redis*"]`.
 With `"tables": true`, raw SQL in strings (`FROM entities`, `[dbo].[users]`) links to tables from `.sql` migrations. A
 file summary comes from the first `/// <summary>` (or `/** <summary> */`). A `bin/` or `obj/` folder beside a `.csproj`
-is skipped. Not read: razor/cshtml, source generators, EF Core mappings (`[Table]`, `ToTable`), lowercase SQL, C# 14
+is skipped. A `.razor` file is a component, a type named for the file, in its `@namespace` (else its `_Imports.razor`'s,
+else the project's root namespace plus folders), with the `@using` lines of the file and its `_Imports.razor` files;
+`<OrderRow />` is a use of that type, and plain text in the markup is not. Not read: cshtml, source generators, EF Core mappings (`[Table]`, `ToTable`), lowercase SQL, C# 14
 `extension` blocks, attributes on lambdas, methods called bare through a `global using static`, and nested types
 reached through a base class. With no `.csproj` at all, a namespace that holds one of the repo's types counts as the
 repo's. Good `exclude` entries: `"**/*.Designer.cs"`, `"**/*.g.cs"`.

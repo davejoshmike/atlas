@@ -25,7 +25,7 @@ const outArg = args.indexOf("--out");
 const out = outArg > -1 ? path.resolve(args[outArg + 1]) : path.join(modelDir, "atlas.html");
 
 const globRe = (g) => new RegExp("^" + g.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*\*\/?/g, "\u0000").replace(/\*/g, "[^/]*").replace(/\?/g, "[^/]").replace(/\u0000/g, ".*") + "$");
-const LANG = { ".ts": "js", ".tsx": "js", ".mts": "js", ".cts": "js", ".js": "js", ".jsx": "js", ".mjs": "js", ".cjs": "js", ".java": "jvm", ".kt": "jvm", ".groovy": "jvm", ".cls": "jvm", ".trigger": "jvm", ".py": "py", ".c": "cpp", ".cc": "cpp", ".cpp": "cpp", ".cxx": "cpp", ".h": "cpp", ".hh": "cpp", ".hpp": "cpp", ".hxx": "cpp", ".ipp": "cpp", ".go": "go", ".rs": "rs", ".php": "php", ".ex": "ex", ".exs": "ex", ".heex": "ex", ".cs": "cs" };
+const LANG = { ".ts": "js", ".tsx": "js", ".mts": "js", ".cts": "js", ".js": "js", ".jsx": "js", ".mjs": "js", ".cjs": "js", ".java": "jvm", ".kt": "jvm", ".groovy": "jvm", ".cls": "jvm", ".trigger": "jvm", ".py": "py", ".c": "cpp", ".cc": "cpp", ".cpp": "cpp", ".cxx": "cpp", ".h": "cpp", ".hh": "cpp", ".hpp": "cpp", ".hxx": "cpp", ".ipp": "cpp", ".go": "go", ".rs": "rs", ".php": "php", ".ex": "ex", ".exs": "ex", ".heex": "ex", ".cs": "cs", ".razor": "cs" };
 // Salesforce Apex reads like Java. .cls is also LaTeX's class file, so Apex only counts inside classes/ (and triggers/).
 const APEX_DIR = { ".cls": "classes", ".trigger": "triggers" };
 const isApex = (f) => { const d = APEX_DIR[path.extname(f)]; return !!d && f.split("/").slice(0, -1).includes(d); };
@@ -657,7 +657,7 @@ function exImports(f, text) {
 // value in an expression (`return Order;`, `Order > 0`), a declared name (`int Order;`) and an enum member are not types.
 // Outside: a `using` of a namespace the repo doesn't own (none of its types, or declared outside every project's root
 // namespace, as `Microsoft.Extensions.DependencyInjection` often is), and an unknown qualified type (`new Stripe.Charge()`),
-// named as written. Not read: razor/cshtml, source generators, C# 14 `extension` blocks, nested types reached through a
+// named as written. Razor files are read as the C# they stand for (see razorToCs). Not read: cshtml, source generators, C# 14 `extension` blocks, nested types reached through a
 // base class, attributes on lambdas.
 const CS_STR = /(\$*)(@?)(\$*)"/y;
 // From a quote (or the $ and @ before it) to just past the closing quote. Holes are the code of interpolated strings.
@@ -872,13 +872,14 @@ function csWalk(text) {
 }
 // file -> walk; full name -> [{ file, arity }]; every namespace; namespaces holding a type; ns -> method -> [ext]
 const csInfo = new Map(), csTypes = new Map(), csSpaces = new Set(), csTypeSpaces = new Set(), csExt = new Map();
-for (const f of files) if (langOf(f) === "cs") {
-  const w = csWalk(src.get(f));
+function csIndex(f, text) {
+  const w = csWalk(text);
   csInfo.set(f, w);
   for (const t of w.types) if (!t.fileLocal) { (csTypes.get(t.full) || csTypes.set(t.full, []).get(t.full)).push({ file: f, arity: t.arity }); csTypeSpaces.add(t.ns); }
   for (const ns of w.spaces) for (let p = ns; p; p = p.slice(0, Math.max(p.lastIndexOf("."), 0))) csSpaces.add(p);
   for (const x of w.exts) { const by = csExt.get(x.ns) || csExt.set(x.ns, new Map()).get(x.ns); (by.get(x.name) || by.set(x.name, []).get(x.name)).push({ ...x, file: f }); }
 }
+for (const f of files) if (langOf(f) === "cs" && !f.endsWith(".razor")) csIndex(f, src.get(f));
 // Projects: a file belongs to the nearest folder with a .csproj. Global usings come from that project's code, its
 // .csproj and the nearest Directory.Build.props, as MSBuild reads them. Each project's name (and RootNamespace) is a
 // root of the namespaces the repo owns.
@@ -895,6 +896,37 @@ for (const p of csprojs) {
 const csUnderRoot = (ns) => [...csRoots].some((r) => ns === r || ns.startsWith(r + ".") || r.startsWith(ns + "."));
 // Does the repo own this namespace? Beside projects: one of theirs. Without any: one that holds a type of the repo's.
 const csOwns = (ns) => (csRoots.size ? csSpaces.has(ns) && csUnderRoot(ns) : csTypeSpaces.has(ns));
+// Razor: a .razor file is a component, a type named for the file, and is read as the C# it stands for: its namespace,
+// the @using lines of the file and of the _Imports.razor files above it, an empty class for the component, then the
+// markup with its plain text taken out (a word there could name any type). A component's namespace is its @namespace,
+// else its nearest _Imports.razor's @namespace, else the project's root namespace, plus the folders below that.
+const razorImportsOf = (f) => { // the _Imports.razor files above f, up to its project, nearest first
+  const proj = csProjectOf(f), out = [];
+  for (let d = path.posix.dirname(f); ; d = path.posix.dirname(d)) {
+    const i = d === "." ? "_Imports.razor" : `${d}/_Imports.razor`;
+    if (i !== f && fileSet.has(i)) out.push(i);
+    if (d === proj || d === "." || d === "/" || d === "") return out;
+  }
+};
+const razorRoot = (proj) => { const p = csprojs.find((x) => path.posix.dirname(x) === proj); return p ? (csXml(p).match(/<RootNamespace>\s*([\w.]+)\s*</) || [])[1] || path.posix.basename(p, ".csproj") : ""; };
+function razorNamespace(f, body) {
+  const nsLine = /^[ \t]*@namespace[ \t]+([\w.]+)/m, below = (from) => path.posix.relative(from || ".", path.posix.dirname(f)).split("/").filter((x) => x && x !== ".");
+  const own = body.match(nsLine); if (own) return own[1];
+  for (const i of razorImportsOf(f)) { const m = src.get(i).match(nsLine); if (m) return [m[1], ...below(path.posix.dirname(i))].join("."); }
+  const proj = csProjectOf(f);
+  return [razorRoot(proj), ...below(proj)].filter(Boolean).join(".");
+}
+function razorToCs(f, text) {
+  const strip = (t) => t.replace(/^\uFEFF/, "").replace(/@\*[\s\S]*?\*@|<!--[\s\S]*?-->/g, " ");
+  // a component tag <Icon ... /> reads as `new Icon(`: a type in use, not a comparison or a division
+  const body = strip(text).replace(/>[^<>@{}();=]*</g, "> <").replace(/<\/[A-Z][\w.]*\s*>/g, " ").replace(/(?<=^|[\s>])<([A-Z][\w.]*)/gm, "new $1(");
+  const usings = [body, ...razorImportsOf(f).map((i) => strip(src.get(i)))]
+    .flatMap((t) => [...t.matchAll(/^[ \t]*@using[ \t]+(static[ \t]+)?([^\r\n;]+?)[ \t]*;?[ \t]*$/gm)].map((m) => `using ${m[1] || ""}${m[2]};`));
+  const name = path.posix.basename(f, ".razor"), ns = razorNamespace(f, body);
+  if (name === "_Imports") return body;
+  return `${ns ? `namespace ${ns};\n` : ""}${usings.join("\n")}\npublic partial class ${name.replace(/\W/g, "_")} { }\n${body}`;
+}
+for (const f of files) if (f.endsWith(".razor")) csIndex(f, razorToCs(f, src.get(f)));
 const csGlobals = new Map(); // project dir -> { usings, statics, aliases }
 function csMsbuildUsings(rel, g) {
   for (const m of csXml(rel).matchAll(/<Using\b([^>]*)>/g)) {
@@ -926,7 +958,7 @@ const CS_CHAIN = /(?<![\w.@$])(global::)?@?[A-Za-z_]\w*(?:\s*\.\s*@?[A-Za-z_]\w*
 // After a bare name: what only a value can be followed by (an end, an operator), not a type.
 const CS_VALUE_NEXT = /^\s*(?:;|==|!=|&&|\|\||\?\?|<=|>=|[-+*/%^]|\s>\s|\s\?\s)/;
 function csImports(f, text) {
-  const w = src.get(f) === text && csInfo.has(f) ? csInfo.get(f) : csWalk(text);
+  const w = src.get(f) === text && csInfo.has(f) ? csInfo.get(f) : csWalk(f.endsWith(".razor") ? razorToCs(f, text) : text);
   const proj = csProjectOf(f), g = csGlobalsOf(proj), local = new Set(), external = new Set();
   // A using inside a namespace is read from there first: `namespace Shop { using Billing; }` is Shop.Billing.
   const resolved = (u) => csPrefixes(u.ns).map((p) => csJoin(p, u.target)).find((t) => csTypes.has(t) || csSpaces.has(t)) ?? u.target;
