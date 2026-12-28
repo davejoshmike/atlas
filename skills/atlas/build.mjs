@@ -840,7 +840,8 @@ function csWalk(text) {
       const outer = stack.findLast((x) => x.kind !== "other"), inType = outer && outer.kind !== "ns";
       const prefix = inType ? outer.name : nsNow(), full = prefix ? `${prefix}.${name}` : name;
       const fileLocal = (inType && outer.fileLocal) || CS_FILE_LOCAL.test(code.slice(Math.max(m.index - 80, 0), m.index));
-      types.push({ full, arity: csArity(m[5] || m[7]), ns: nsNow(), fileLocal });
+      const pub = /\bpublic\b/.test(code.slice(Math.max(0, m.index - 160), m.index).split(/[;{}]/).pop()); // its own modifiers, not an outer type's
+      types.push({ full, arity: csArity(m[5] || m[7]), ns: nsNow(), fileLocal, pub });
       if (m[4]) pending = { kind: m[3] === "enum" ? "enum" : "type", name: full, fileLocal };
       continue;
     }
@@ -875,7 +876,7 @@ const csInfo = new Map(), csTypes = new Map(), csSpaces = new Set(), csTypeSpace
 function csIndex(f, text) {
   const w = csWalk(text);
   csInfo.set(f, w);
-  for (const t of w.types) if (!t.fileLocal) { (csTypes.get(t.full) || csTypes.set(t.full, []).get(t.full)).push({ file: f, arity: t.arity }); csTypeSpaces.add(t.ns); }
+  for (const t of w.types) if (!t.fileLocal) { (csTypes.get(t.full) || csTypes.set(t.full, []).get(t.full)).push({ file: f, arity: t.arity, pub: t.pub }); csTypeSpaces.add(t.ns); }
   for (const ns of w.spaces) for (let p = ns; p; p = p.slice(0, Math.max(p.lastIndexOf("."), 0))) csSpaces.add(p);
   for (const x of w.exts) { const by = csExt.get(x.ns) || csExt.set(x.ns, new Map()).get(x.ns); (by.get(x.name) || by.set(x.name, []).get(x.name)).push({ ...x, file: f }); }
 }
@@ -954,6 +955,49 @@ function csGlobalsOf(proj) {
 const csPrefixes = (ns) => { const out = []; for (let p = ns; ; p = p.slice(0, Math.max(p.lastIndexOf("."), 0))) { out.push(p); if (!p) return out; } };
 const csJoin = (a, b) => (a ? `${a}.${b}` : b);
 const csHas = (full, arity) => { const list = csTypes.get(full); return !!list && (arity == null || list.some((x) => x.arity === arity)); };
+// Visibility, as the .csproj files say: a project sees the types of the projects it references, directly or not, and
+// only their public types. Internal ones go to a project named in InternalsVisibleTo. A file outside every project
+// sees public types only.
+const csReachMemo = new Map(), csFriendMemo = new Map();
+const csReachOf = (proj) => {
+  if (!csReachMemo.has(proj)) {
+    const seen = new Set([proj]), todo = [proj];
+    while (todo.length) {
+      const d = todo.pop();
+      for (const p of csprojs) if (path.posix.dirname(p) === d) for (const m of csXml(p).matchAll(/<ProjectReference\s+Include="([^"]+)"/g)) {
+        const dir = path.posix.dirname(path.posix.normalize(path.posix.join(d, m[1].replace(/\\/g, "/"))));
+        if (csprojDirs.has(dir) && !seen.has(dir)) { seen.add(dir); todo.push(dir); }
+      }
+    }
+    csReachMemo.set(proj, seen);
+  }
+  return csReachMemo.get(proj);
+};
+const csFriendsOf = (dir) => {
+  if (!csFriendMemo.has(dir)) {
+    const names = new Set();
+    for (const p of csprojs) if (path.posix.dirname(p) === dir) for (const m of csXml(p).matchAll(/<InternalsVisibleTo\s+Include="([^",]+)/g)) names.add(m[1].trim());
+    for (const f of files) if (langOf(f) === "cs" && csProjectOf(f) === dir) for (const m of src.get(f).matchAll(/InternalsVisibleTo\("([^",]+)/g)) names.add(m[1].trim());
+    csFriendMemo.set(dir, names);
+  }
+  return csFriendMemo.get(dir);
+};
+// A project that lists no ProjectReference is not bounded: it sees what it did before, every project's types.
+const csBoundedMemo = new Map();
+const csBounded = (proj) => {
+  if (!csBoundedMemo.has(proj)) csBoundedMemo.set(proj, csprojs.some((p) => path.posix.dirname(p) === proj && csXml(p).includes("<ProjectReference")));
+  return csBoundedMemo.get(proj);
+};
+const csVisible = (x, proj) => { // x: a type's entry in csTypes; proj: the project of the file that names it
+  const owner = csProjectOf(x.file);
+  if (owner === proj) return true;
+  if (!proj) return !!x.pub;
+  if (!csBounded(proj)) return true;
+  if (!csReachOf(proj).has(owner)) return false;
+  if (x.pub) return true;
+  const me = csprojs.find((p) => path.posix.dirname(p) === proj);
+  return csFriendsOf(owner).has(me ? path.posix.basename(me, ".csproj") : "");
+};
 const CS_CHAIN = /(?<![\w.@$])(global::)?@?[A-Za-z_]\w*(?:\s*\.\s*@?[A-Za-z_]\w*)*/g;
 // After a bare name: what only a value can be followed by (an end, an operator), not a type.
 const CS_VALUE_NEXT = /^\s*(?:;|==|!=|&&|\|\||\?\?|<=|>=|[-+*/%^]|\s>\s|\s\?\s)/;
@@ -980,7 +1024,7 @@ function csImports(f, text) {
   // The files of a type with that arity: the ones in this project when there are any (two projects can each declare
   // App.Program). No type of that arity, no arrow: a local Result<T> isn't someone else's Result.
   const add = (full, arity) => {
-    const list = (csTypes.get(full) || []).filter((x) => arity == null || x.arity === arity);
+    const list = (csTypes.get(full) || []).filter((x) => (arity == null || x.arity === arity) && csVisible(x, proj));
     const ours = list.filter((x) => csProjectOf(x.file) === proj);
     for (const x of ours.length ? ours : list) if (x.file !== f) local.add(x.file);
   };
